@@ -388,6 +388,9 @@ def _execute_search(
             if result.get("session_id"):
                 st.session_state["session_id"] = result["session_id"]
             st.session_state["last_result"] = result
+            st.session_state["messages"].append(
+                {"role": "assistant", "content": result.get("recommendation", "")}
+            )
         except requests.HTTPError as err:
             if err.response is not None and err.response.status_code == 404:
                 detail = err.response.json().get("detail", "No products found.")
@@ -402,6 +405,23 @@ def _execute_search(
         except Exception as ex:
             st.error(f"Unexpected error: {ex}")
 
+def render_chat_feed(messages: list[dict[str, str]]) -> None:
+    """
+    Shows the conversation so far as chat messages.
+
+    The newest assistant reply is left out, because render_results() draws it
+    together with the product cards.
+
+    Args:
+        messages: Turns saved in st.session_state["messages"], each with
+            "role" ("user" or "assistant") and "content".
+    """
+    shown = messages[:-1] if messages and messages[-1]["role"] == "assistant" else messages
+    for message in shown:
+        avatar = get_bot_avatar() if message["role"] == "assistant" else None
+        with st.chat_message(message["role"], avatar=avatar):
+            st.markdown(message["content"])
+
 
 def main() -> None:
     """Main application entry point."""
@@ -412,30 +432,25 @@ def main() -> None:
         '<div class="sub-header">Multi-store intelligent smartphone comparison powered by agentic AI</div>',
         unsafe_allow_html=True,
     )
+    if "messages" not in st.session_state:
+        st.session_state["messages"] = []
 
     max_budget, category, example_query = render_sidebar(DEFAULT_API_BASE_URL)
     bot_prompt = render_bot_greeting()
 
-    if "current_query" not in st.session_state or example_query:
-        st.session_state["current_query"] = example_query or ""
-    if bot_prompt:
-        st.session_state["current_query"] = bot_prompt
+    chat_prompt = st.chat_input("Ask a shopping question")
+    active_query = chat_prompt or bot_prompt or example_query
+    query = active_query.strip() if active_query else ""
+    if query:
+        st.session_state["messages"].append({"role": "user", "content": query})
 
-    with st.form(key="search_form", clear_on_submit=False):
-        user_query = st.text_input(
-            "What smartphone are you looking for?",
-            value=st.session_state["current_query"],
-            placeholder="e.g. Best 5G phone under 20000 with good camera",
-        )
-        submitted = st.form_submit_button("Search & Compare", use_container_width=False)
+    render_chat_feed(st.session_state["messages"])
 
-    active_query = bot_prompt or example_query or (user_query if submitted else None)
-    if active_query and active_query.strip():
-        _execute_search(DEFAULT_API_BASE_URL, active_query.strip(), max_budget, category)
-    elif submitted and not user_query.strip():
-        st.warning("Please enter a search query.")
+    if query:
+        _execute_search(DEFAULT_API_BASE_URL, query, max_budget, category)
 
-    if st.session_state.get("last_result"):
+    messages = st.session_state["messages"]
+    if st.session_state.get("last_result") and messages and messages[-1]["role"] == "assistant":
         render_results(st.session_state["last_result"])
 
 
